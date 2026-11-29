@@ -1,5 +1,12 @@
-
 name: Build HIKA CITY (purwarupa web)
+
+# Pipeline ini:
+#  1) memeriksa sintaks SEMUA js/*.js (tanpa menjalankan game),
+#  2) menyiapkan situs statis di _site/,
+#  3) membuat hika-city.zip (bisa diunduh/dimainkan offline),
+#  4) menyebarkan ke GitHub Pages (sekali klik, langsung dimainkan di HP/Android).
+#
+# Sekali disiapkan: Settings -> Pages -> Build and deployment -> Source = "GitHub Actions".
 
 on:
   push:
@@ -28,53 +35,61 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Periksa sintaks JavaScript
+      - name: Periksa sintaks semua js/*.js
         run: |
           set -e
           gagal=0
           for f in js/*.js; do
             if node --check "$f"; then
-              echo "OK $f"
+              echo "OK   $f"
             else
               echo "GAGAL $f"
               gagal=1
             fi
           done
           if [ "$gagal" -ne 0 ]; then
+            echo "::error::Ada berkas JavaScript yang gagal diperiksa."
             exit 1
           fi
+          echo "Semua berkas JavaScript lolos pemeriksaan sintaks."
 
       - name: Pastikan berkas wajib ada
         run: |
           set -e
           for f in index.html css/ui.css docs/ASSET_LIST.md; do
-            test -f "$f" || exit 1
+            test -f "$f" || { echo "::error::Berkas wajib hilang: $f"; exit 1; }
           done
           n=$(grep -c '<script src=' index.html)
-          test "$n" -ge 20
+          echo "Jumlah <script> di index.html: $n"
+          test "$n" -ge 20 || { echo "::error::Daftar skrip di index.html tidak lengkap"; exit 1; }
 
-      - name: Susun situs statis
+      - name: Susun situs statis (_site)
         run: |
           set -e
           rm -rf _site
           mkdir -p _site
           cp -r index.html css js docs README.md _site/
+          # penanda agar GitHub Pages tidak memproses Jekyll
           touch _site/.nojekyll
+          ls -la _site
 
-      - name: Buat ZIP
+      - name: Buat hika-city.zip
         run: |
+          set -e
           cd _site
           zip -r -9 ../hika-city.zip .
           cd ..
+          ls -lh hika-city.zip
+          unzip -l hika-city.zip | tail -n 5
 
-      - name: Unggah ZIP
+      - name: Unggah ZIP sebagai artifact
         uses: actions/upload-artifact@v4
         with:
           name: hika-city-zip
           path: hika-city.zip
           if-no-files-found: error
 
-      - name: Unggah situs Pages
+      - name: Unggah situs untuk Pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
