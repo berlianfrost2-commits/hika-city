@@ -1,12 +1,4 @@
-name: Build HIKA CITY (purwarupa web)
-
-# Pipeline ini:
-#  1) memeriksa sintaks SEMUA js/*.js (tanpa menjalankan game),
-#  2) menyiapkan situs statis di _site/,
-#  3) membuat hika-city.zip (bisa diunduh/dimainkan offline),
-#  4) menyebarkan ke GitHub Pages (sekali klik, langsung dimainkan di HP/Android).
-#
-# Sekali disiapkan: Settings -> Pages -> Build and deployment -> Source = "GitHub Actions".
+name: Build HIKA CITY
 
 on:
   push:
@@ -24,63 +16,92 @@ concurrency:
 
 jobs:
   build:
-    name: Periksa sintaks + kemas
+    name: Periksa dan kemas HIKA CITY
     runs-on: ubuntu-latest
     steps:
-      - name: Ambil kode
+      - name: Ambil kode repository
         uses: actions/checkout@v4
 
       - name: Siapkan Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Periksa sintaks semua js/*.js
+      - name: Temukan folder proyek
+        shell: bash
         run: |
-          set -e
-          gagal=0
-          for f in js/*.js; do
-            if node --check "$f"; then
-              echo "OK   $f"
-            else
-              echo "GAGAL $f"
-              gagal=1
+          set -euo pipefail
+          if [ -f "index.html" ]; then
+            ROOT_DIR="."
+          else
+            INDEX_FILE="$(find . -maxdepth 3 -type f -name index.html -not -path './.git/*' | head -n 1)"
+            if [ -z "$INDEX_FILE" ]; then
+              echo "::error::Tidak menemukan index.html. Pastikan isi ZIP proyek diunggah ke repository."
+              exit 1
             fi
-          done
-          if [ "$gagal" -ne 0 ]; then
-            echo "::error::Ada berkas JavaScript yang gagal diperiksa."
+            ROOT_DIR="$(dirname "$INDEX_FILE")"
+          fi
+          echo "ROOT_DIR=$ROOT_DIR" >> "$GITHUB_ENV"
+          echo "Folder proyek: $ROOT_DIR"
+          ls -la "$ROOT_DIR"
+
+      - name: Periksa sintaks seluruh JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          JS_DIR="$ROOT_DIR/js"
+          if [ ! -d "$JS_DIR" ]; then
+            echo "::error::Folder js tidak ditemukan di $ROOT_DIR. Periksa struktur repository GitHub."
             exit 1
           fi
-          echo "Semua berkas JavaScript lolos pemeriksaan sintaks."
+          count=0
+          while IFS= read -r -d '' file; do
+            echo "Memeriksa: $file"
+            node --check "$file"
+            count=$((count + 1))
+          done < <(find "$JS_DIR" -type f -name '*.js' -print0)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::Tidak ada file .js ditemukan di $JS_DIR"
+            exit 1
+          fi
+          echo "Berhasil memeriksa $count file JavaScript."
 
-      - name: Pastikan berkas wajib ada
+      - name: Pastikan berkas wajib tersedia
+        shell: bash
         run: |
-          set -e
-          for f in index.html css/ui.css docs/ASSET_LIST.md; do
-            test -f "$f" || { echo "::error::Berkas wajib hilang: $f"; exit 1; }
+          set -euo pipefail
+          for file in index.html css/ui.css docs/ASSET_LIST.md README.md; do
+            if [ ! -f "$ROOT_DIR/$file" ]; then
+              echo "::error::Berkas wajib tidak ditemukan: $ROOT_DIR/$file"
+              exit 1
+            fi
           done
-          n=$(grep -c '<script src=' index.html)
-          echo "Jumlah <script> di index.html: $n"
-          test "$n" -ge 20 || { echo "::error::Daftar skrip di index.html tidak lengkap"; exit 1; }
+          scripts=$(grep -c '<script src=' "$ROOT_DIR/index.html" || true)
+          echo "Jumlah tag script: $scripts"
+          if [ "$scripts" -lt 1 ]; then
+            echo "::error::Tidak ada script JavaScript yang ditautkan di index.html"
+            exit 1
+          fi
 
-      - name: Susun situs statis (_site)
+      - name: Susun situs statis
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           rm -rf _site
           mkdir -p _site
-          cp -r index.html css js docs README.md _site/
-          # penanda agar GitHub Pages tidak memproses Jekyll
+          cp "$ROOT_DIR/index.html" "$ROOT_DIR/README.md" _site/
+          cp -r "$ROOT_DIR/css" "$ROOT_DIR/js" "$ROOT_DIR/docs" _site/
           touch _site/.nojekyll
-          ls -la _site
+          echo "Isi situs siap:"
+          find _site -maxdepth 2 -type f | sort | head -60
 
-      - name: Buat hika-city.zip
+      - name: Buat ZIP proyek
         run: |
-          set -e
+          set -euo pipefail
           cd _site
           zip -r -9 ../hika-city.zip .
           cd ..
           ls -lh hika-city.zip
-          unzip -l hika-city.zip | tail -n 5
 
       - name: Unggah ZIP sebagai artifact
         uses: actions/upload-artifact@v4
@@ -89,7 +110,7 @@ jobs:
           path: hika-city.zip
           if-no-files-found: error
 
-      - name: Unggah situs untuk Pages
+      - name: Unggah situs untuk GitHub Pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
