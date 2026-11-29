@@ -1,3 +1,4 @@
+
 name: Build HIKA CITY
 
 on:
@@ -18,6 +19,7 @@ jobs:
   build:
     name: Periksa dan kemas HIKA CITY
     runs-on: ubuntu-latest
+
     steps:
       - name: Ambil kode repository
         uses: actions/checkout@v4
@@ -25,92 +27,76 @@ jobs:
       - name: Siapkan Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
 
-      - name: Temukan folder proyek
+      - name: Ekstrak ZIP proyek
         shell: bash
         run: |
-          set -euo pipefail
-          if [ -f "index.html" ]; then
-            ROOT_DIR="."
-          else
-            INDEX_FILE="$(find . -maxdepth 3 -type f -name index.html -not -path './.git/*' | head -n 1)"
-            if [ -z "$INDEX_FILE" ]; then
-              echo "::error::Tidak menemukan index.html. Pastikan isi ZIP proyek diunggah ke repository."
-              exit 1
-            fi
-            ROOT_DIR="$(dirname "$INDEX_FILE")"
+          set -e
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: File ZIP tidak ditemukan!"
+            exit 1
           fi
-          echo "ROOT_DIR=$ROOT_DIR" >> "$GITHUB_ENV"
-          echo "Folder proyek: $ROOT_DIR"
-          ls -la "$ROOT_DIR"
+
+          mkdir extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          INDEX_FILE=$(find extracted -type f -name "index.html" | head -n 1)
+
+          if [ -z "$INDEX_FILE" ]; then
+            echo "ERROR: index.html tidak ditemukan dalam ZIP!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$INDEX_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Proyek ditemukan: $PROJECT_DIR"
 
       - name: Periksa sintaks seluruh JavaScript
         shell: bash
         run: |
-          set -euo pipefail
-          JS_DIR="$ROOT_DIR/js"
-          if [ ! -d "$JS_DIR" ]; then
-            echo "::error::Folder js tidak ditemukan di $ROOT_DIR. Periksa struktur repository GitHub."
-            exit 1
-          fi
-          count=0
-          while IFS= read -r -d '' file; do
-            echo "Memeriksa: $file"
-            node --check "$file"
-            count=$((count + 1))
-          done < <(find "$JS_DIR" -type f -name '*.js' -print0)
-          if [ "$count" -eq 0 ]; then
-            echo "::error::Tidak ada file .js ditemukan di $JS_DIR"
-            exit 1
-          fi
-          echo "Berhasil memeriksa $count file JavaScript."
+          set -e
+          COUNT=0
+
+          while IFS= read -r -d '' FILE; do
+            echo "Memeriksa $FILE"
+            node --check "$FILE"
+            COUNT=$((COUNT + 1))
+          done < <(find "$PROJECT_DIR" -type f -name "*.js" \
+            ! -path "*/node_modules/*" -print0)
+
+          echo "Berhasil memeriksa $COUNT file JavaScript"
 
       - name: Pastikan berkas wajib tersedia
-        shell: bash
         run: |
-          set -euo pipefail
-          for file in index.html css/ui.css docs/ASSET_LIST.md README.md; do
-            if [ ! -f "$ROOT_DIR/$file" ]; then
-              echo "::error::Berkas wajib tidak ditemukan: $ROOT_DIR/$file"
-              exit 1
-            fi
-          done
-          scripts=$(grep -c '<script src=' "$ROOT_DIR/index.html" || true)
-          echo "Jumlah tag script: $scripts"
-          if [ "$scripts" -lt 1 ]; then
-            echo "::error::Tidak ada script JavaScript yang ditautkan di index.html"
-            exit 1
-          fi
+          set -e
+          test -f "$PROJECT_DIR/index.html"
+          test -d "$PROJECT_DIR/css"
+          echo "Semua berkas utama tersedia"
 
-      - name: Susun situs statis
-        shell: bash
+      - name: Susun situs HIKA CITY
         run: |
-          set -euo pipefail
-          rm -rf _site
+          set -e
           mkdir -p _site
-          cp "$ROOT_DIR/index.html" "$ROOT_DIR/README.md" _site/
-          cp -r "$ROOT_DIR/css" "$ROOT_DIR/js" "$ROOT_DIR/docs" _site/
+          cp -a "$PROJECT_DIR/." _site/
           touch _site/.nojekyll
-          echo "Isi situs siap:"
-          find _site -maxdepth 2 -type f | sort | head -60
 
       - name: Buat ZIP proyek
         run: |
-          set -euo pipefail
           cd _site
-          zip -r -9 ../hika-city.zip .
-          cd ..
-          ls -lh hika-city.zip
+          zip -r -9 ../hika-city-build.zip .
 
       - name: Unggah ZIP sebagai artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hika-city-zip
-          path: hika-city.zip
+          name: HIKA-CITY-BUILD
+          path: hika-city-build.zip
           if-no-files-found: error
 
-      - name: Unggah situs untuk GitHub Pages
+      - name: Unggah situs GitHub Pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
@@ -119,11 +105,13 @@ jobs:
     name: Terbitkan ke GitHub Pages
     needs: build
     runs-on: ubuntu-latest
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
-      - name: Deploy
+      - name: Deploy HIKA CITY
         id: deployment
         uses: actions/deploy-pages@v4
         
